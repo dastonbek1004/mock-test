@@ -1,0 +1,148 @@
+import telebot
+from telebot import types
+import json
+import os
+
+BOT_TOKEN = "8719958896:AAFzvzir3HkUEXFYp_xcuM4ET1Qcp4Ab8zI"
+ADMIN_ID = 818230778  # 👈 Rasmda ko'ringan Telegram ID raqamingiz
+
+# ⚠️ O'zingiz ochgan yoki yuklagan index.html ssilkasi (Misol tariqasida):
+WEB_APP_URL = "https://dastonbek1031.github.io/mock-test/" 
+
+bot = telebot.TeleBot(BOT_TOKEN)
+
+FAYL_KODLAR = "test_kodlari.json"
+FAYL_BAZA = "users_baza.json"
+
+def yuklash_fayldan(fayl_nomi):
+    if os.path.exists(fayl_nomi):
+        with open(fayl_nomi, "r", encoding="utf-8") as f:
+            return json.load(f)
+    return {}
+
+TEST_KODLARI = yuklash_fayldan(FAYL_KODLAR)
+USERS_BAZA = yuklash_fayldan(FAYL_BAZA)
+
+def saqlash_faylga(fayl_nomi, malumot):
+    with open(fayl_nomi, "w", encoding="utf-8") as f:
+        json.dump(malumot, f, ensure_ascii=False, indent=4)
+
+user_states = {}
+
+def bosh_menyu():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, row_width=2)
+    # Web App tugmasini yaratish (Tugma bosilganda bot ichida sayt ochiladi)
+    web_app_info = types.WebAppInfo(WEB_APP_URL)
+    markup.add(types.KeyboardButton("🖊 Javob yuborish", web_app=web_app_info))
+    markup.add(types.KeyboardButton("🔑 Yangi test kaliti (Admin)"))
+    markup.add(types.KeyboardButton("📈 Imtihon formati va ballar"), types.KeyboardButton("✍️ Ism familiyani o'zgartish"))
+    return markup
+
+@bot.message_handler(commands=['start'])
+def start(message):
+    uid = str(message.chat.id)
+    user_states[uid] = {}
+    
+    if uid not in USERS_BAZA:
+        user_states[uid] = {"step": "kutish_ism"}
+        bot.send_message(uid, "👋 Assalomu alaykum!\n\n🤖 Botdan foydalanishdan oldin, iltimos, Ism va Familiyangizni kiriting:", reply_markup=types.ReplyKeyboardRemove())
+    else:
+        bot.send_message(uid, f"✅ Ro'yxatdan o'tgansiz!\n👤 Ismingiz: {USERS_BAZA[uid]['ism']}\n\n📋 Test ishlash va javob yuborish uchun pastdagi tugmani bosing:", reply_markup=bosh_menyu())
+
+@bot.message_handler(content_types=['web_app_data'])
+def handle_web_app_data(message):
+    """ Veb-saytdan (Web App) kelgan javoblarni qayta ishlash qismi """
+    uid = str(message.chat.id)
+    try:
+        data = json.loads(message.web_app_data.data)
+        test_id = data.get("test_id")
+        user_javoblar = data.get("user_answers")
+
+        if test_id not in TEST_KODLARI:
+            bot.send_message(uid, "❌ Bunday ID kodli test tizimda mavjud emas. Qaytadan tekshirib ko'ring.", reply_markup=bosh_menyu())
+            return
+
+        asl_javoblar = TEST_KODLARI[test_id]
+        
+        # Tekshirish algoritmi
+        togri_soni = 0
+        cheklangan_uzunlik = min(len(user_javoblar), len(asl_javoblar))
+        
+        for i in range(cheklangan_uzunlik):
+            if user_javoblar[i] == asl_javoblar[i]:
+                togri_soni += 1
+
+        foiz = (togri_soni / len(asl_javoblar)) * 100
+        user_info = USERS_BAZA[uid]
+
+        # Foydalanuvchining o'ziga natija
+        natija_matn = (
+            f"📊 Sizning natijangiz:\n\n"
+            f"👤 Ism: {user_info['ism']}\n"
+            f"🔢 Test kodi: {test_id}\n"
+            f"✅ To'g'ri javoblar: {togri_soni} ta\n"
+            f"❌ Noto'g'ri javoblar: {len(asl_javoblar) - togri_soni} ta\n"
+            f"🎯 Umumiy samaradorlik: {foiz:.1f}%"
+        )
+        bot.send_message(uid, natija_matn, reply_markup=bosh_menyu(), parse_mode="Markdown")
+
+        # Adminga (Sizga) boradigan hisobot xabari
+        username_str = f"@{user_info['username']}" if user_info['username'] else "Mavjud emas"
+        admin_matn = (
+            f"🔔 Yangi natija (Web App orqali):\n\n"
+            f"👤 Abituriyent: {user_info['ism']}\n"
+            f"🌐 Username: {username_str}\n"
+            f"🆔 Telegram ID: {uid}\n"
+            f"🔢 Test kodi: {test_id}\n"
+            f"✅ To'g'ri javoblar: {togri_soni} ta\n"
+            f"📊 Natija: {foiz:.1f}%"
+        )
+        bot.send_message(ADMIN_ID, admin_matn, parse_mode="Markdown")
+
+    except Exception as e:
+        bot.send_message(uid, f"⚠️ Tizimda xatolik yuz berdi: {e}", reply_markup=bosh_menyu())
+@bot.message_handler(func=lambda message: True)
+def handle_text(message):
+    uid = str(message.chat.id)
+    state = user_states.get(uid, {})
+
+    if state.get("step") == "kutish_ism":
+        ism_familiya = message.text.strip()
+        USERS_BAZA[uid] = {"ism": ism_familiya, "username": message.from_user.username, "natijalar": []}
+        saqlash_faylga(FAYL_BAZA, USERS_BAZA)
+        user_states[uid] = {}
+        bot.send_message(uid, f"✅ Ro'yxatdan o'tdingiz!\n👤 Ismingiz: {ism_familiya}", reply_markup=bosh_menyu())
+        return
+
+    if message.text == "✍️ Ism familiyani o'zgartish":
+        user_states[uid] = {"step": "kutish_ism"}
+        bot.send_message(uid, "✍️ Yangi Ism va Familiyangizni kiriting:", reply_markup=types.ReplyKeyboardRemove())
+        return
+
+    # --- ADMIN: KALIT KIRITISH (Oddiy matn ko'rinishida admin kiritadi) ---
+    if message.text == "🔑 Yangi test kaliti (Admin)":
+        user_states[uid] = {"step": "kutish_kod"}
+        bot.send_message(uid, "🔢 Test uchun ixtiyoriy ID kod kiriting:", reply_markup=types.ReplyKeyboardRemove())
+        return
+
+    if state.get("step") == "kutish_kod":
+        test_id = message.text.strip()
+        user_states[uid] = {"step": "kutish_javoblar", "test_id": test_id}
+        bot.send_message(uid, f"✅ Test ID: *{test_id}*\n\n✍ snuff Endi to'g'ri javoblarni ketma-ket (masalan 45 ta harf: abcd...) kiriting:", parse_mode="Markdown")
+        return
+
+    if state.get("step") == "kutish_javoblar":
+        test_id = state["test_id"]
+        javoblar = message.text.strip().lower()
+        TEST_KODLARI[test_id] = javoblar
+        saqlash_faylga(FAYL_KODLAR, TEST_KODLARI)
+        user_states[uid] = {}
+        bot.send_message(uid, f"🎉 {test_id} kodli test bazaga yuklandi! Savollar soni: {len(javoblar)} ta.", reply_markup=bosh_menyu())
+        return
+
+    if message.text == "📈 Imtihon formati va ballar":
+        bot.send_message(uid, "• Jami topshiriqlar: 45 ta\n• Maksimal ball: 100 ball\n• Variantlar: A, B, C, D")
+
+print("Web App tizimli bot 24/7 rejimda tayyor...")
+bot.delete_webhook()
+bot.infinity_polling()
